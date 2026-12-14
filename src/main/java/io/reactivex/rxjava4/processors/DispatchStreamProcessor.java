@@ -23,6 +23,7 @@ import io.reactivex.rxjava4.core.*;
 import io.reactivex.rxjava4.disposables.*;
 import io.reactivex.rxjava4.internal.operators.streamable.*;
 import io.reactivex.rxjava4.internal.util.ExceptionHelper;
+import io.reactivex.rxjava4.plugins.RxJavaPlugins;
 
 /**
  * Signals the various {@link #next(Object)} and {@link #finish(Throwable)} events to one or more
@@ -41,7 +42,7 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
 
     final AtomicReference<DispatchStreamer<?>[]> streamers = new AtomicReference<>(EMPTY);
 
-    volatile Throwable terminalEvent;
+    final AtomicReference<Throwable> terminalEvent = new AtomicReference<>();
 
     @Override
     public @NonNull Streamer<@NonNull T> stream(@NonNull StreamerCancellation cancellation) {
@@ -56,7 +57,7 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
             }
             return result;
         }
-        var t = terminalEvent;
+        var t = terminalEvent.get();
         if (t != ExceptionHelper.TERMINATED) {
             return StreamableError.createFailed(t);
         }
@@ -79,7 +80,13 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
 
     @Override
     public CompletionStage<Void> finish(@Nullable Throwable throwable) {
-        terminalEvent = throwable == null ? ExceptionHelper.TERMINATED : throwable;
+        var te = throwable == null ? ExceptionHelper.TERMINATED : throwable;
+        if (!terminalEvent.compareAndSet(null, te)) {
+            if (throwable != null) {
+                RxJavaPlugins.onError(throwable);
+            }
+            return Streamer.FINISHED;
+        }
         @SuppressWarnings("unchecked")
         var currentStreamers = (DispatchStreamer<T>[])streamers.getAndSet(TERMINATED);
         if (currentStreamers.length == 0) {
@@ -150,18 +157,18 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
 
     @Override
     public boolean hasComplete() {
-        return terminalEvent == ExceptionHelper.TERMINATED;
+        return terminalEvent.get() == ExceptionHelper.TERMINATED;
     }
 
     @Override
     public boolean hasThrowable() {
-        var te = terminalEvent;
+        var te = terminalEvent.get();
         return te != null && te != ExceptionHelper.TERMINATED;
     }
 
     @Override
     public @Nullable Throwable getThrowable() {
-        var te = terminalEvent;
+        var te = terminalEvent.get();
         if (te != null && te != ExceptionHelper.TERMINATED) {
             return te;
         }
