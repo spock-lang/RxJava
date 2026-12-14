@@ -15,6 +15,7 @@ package io.reactivex.rxjava4.processors;
 
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -181,7 +182,7 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
 
         T incoming;
 
-        volatile boolean disposed;
+        final AtomicBoolean disposed = new AtomicBoolean();
 
         DispatchStreamer(DispatchStreamProcessor<T> parent) {
             this.parent = parent;
@@ -224,8 +225,10 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
             // I O.println("DispatchStreamer.send(" + item + ") // <-----------------------");
             return consumerReady.await().thenApply(v -> {
                 // I O.println("DSP: consumerReady.await().thenAccept(" + v + ", " + item + ")");
-                incoming = item;
-                producerReady.ready().complete(true);
+                if (Boolean.TRUE.equals(v)) {
+                    incoming = item;
+                    producerReady.ready().complete(true);
+                }
                 return v;
             });
         }
@@ -244,16 +247,16 @@ public final class DispatchStreamProcessor<T> implements StreamProcessor<T, T> {
         @Override
         public void dispose() {
             // I O.println("DispatchStreamer.dispose()");
-            disposed = true;
-            if (parent.remove(this)) {
-                var ce = new CancellationException();
-                producerReady.ready().completeExceptionally(ce);
+            if (disposed.compareAndSet(false, true)) {
+                parent.remove(this);
+                consumerReady.ready().complete(false);
+                producerReady.ready().completeExceptionally(new CancellationException());
             }
         }
 
         @Override
         public boolean isDisposed() {
-            return disposed;
+            return disposed.get();
         }
     }
 }
