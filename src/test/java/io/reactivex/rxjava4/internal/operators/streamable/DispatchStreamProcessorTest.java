@@ -432,4 +432,45 @@ public class DispatchStreamProcessorTest extends StreamableBaseTest {
         assertTrue(d.isDisposed());
         assertFalse(dsp.hasStreamers());
     }
+
+    @Test
+    public void secondFinishDoesNotOverwriteTerminalError() {
+        var dsp = new DispatchStreamProcessor<Integer>();
+        var err = new TestException("first-error");
+
+        dsp.finish(err).toCompletableFuture().join();
+        dsp.finish(null).toCompletableFuture().join();
+
+        assertTrue(dsp.hasThrowable(), "terminal error must not be cleared by subsequent finish(null)");
+        assertSame(err, dsp.getThrowable(), "getThrowable must retain original terminal error");
+        assertFalse(dsp.hasComplete(), "hasComplete must remain false after terminal error");
+
+        dsp.test()
+        .awaitDone(5, TimeUnit.SECONDS)
+        .assertFailure(TestException.class);
+    }
+
+    @Test
+    public void secondFinishErrorDoesNotOverwriteTerminalComplete() {
+        var errors = TestHelper.trackPluginErrors();
+        try {
+            var dsp = new DispatchStreamProcessor<Integer>();
+            var err = new TestException("late-error");
+
+            dsp.finish(null).toCompletableFuture().join();
+            dsp.finish(err).toCompletableFuture().join();
+
+            assertTrue(dsp.hasComplete(), "hasComplete must remain true after subsequent finish(err)");
+            assertFalse(dsp.hasThrowable(), "hasThrowable must remain false after normal completion");
+            assertNull(dsp.getThrowable(), "getThrowable must remain null after normal completion");
+
+            dsp.test()
+            .awaitDone(5, TimeUnit.SECONDS)
+            .assertResult();
+
+            TestHelper.assertUndeliverable(errors, 0, TestException.class);
+        } finally {
+            io.reactivex.rxjava4.plugins.RxJavaPlugins.reset();
+        }
+    }
 }
