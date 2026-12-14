@@ -432,4 +432,34 @@ public class DispatchStreamProcessorTest extends StreamableBaseTest {
         assertTrue(d.isDisposed());
         assertFalse(dsp.hasStreamers());
     }
+
+    @Test
+    public void disposeWhileNextAwaitingDoesNotDeadlockProducer() throws Exception {
+        var dsp = new DispatchStreamProcessor<Integer>();
+        var cancel = new CompositeDisposable();
+        dsp.stream(cancel);
+
+        var nextStage = dsp.next(1).toCompletableFuture();
+        assertFalse(nextStage.isDone(), "next should await consumer pull");
+
+        cancel.dispose();
+
+        assertEquals(Boolean.FALSE, nextStage.get(2, TimeUnit.SECONDS), "disposing consumer must unblock producer next()");
+        assertFalse(dsp.hasStreamers());
+    }
+
+    @Test
+    public void disposeWhileFinishAwaitingDoesNotDeadlockProducer() throws Exception {
+        var dsp = new DispatchStreamProcessor<Integer>();
+        var cancel = new CompositeDisposable();
+        dsp.stream(cancel);
+
+        var finishStage = dsp.finish(null).toCompletableFuture();
+        assertFalse(finishStage.isDone(), "finish should await consumer pull");
+
+        cancel.dispose();
+
+        assertNull(finishStage.get(2, TimeUnit.SECONDS), "disposing consumer must unblock producer finish()");
+        assertTrue(dsp.hasComplete());
+    }
 }
